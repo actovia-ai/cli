@@ -1,3 +1,10 @@
+# [2.9.0](https://github.com/actovia-ai/cli/compare/v2.8.0...v2.9.0) (2027-01-01)
+
+
+### Features
+
+* **pair:** support web browser pairing codes ([f425315](https://github.com/actovia-ai/cli/commit/f42531557e5f1fcbe0f58ad3d2e3844428c40a84))
+
 # [2.8.0](https://github.com/actovia-ai/cli/compare/v2.7.0...v2.8.0) (2026-10-29)
 
 
