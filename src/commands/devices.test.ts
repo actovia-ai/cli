@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 
-import type { DesktopClient, DevicesState, PairedDevice } from '../lib/desktop-client'
+import type { DesktopClient, DevicesState, PairedDevice, WebPairingWindow } from '../lib/desktop-client'
 import { DesktopApiError } from '../lib/desktop-client'
 import { PinCancelled } from '../lib/pin-prompt'
 import { printable, qrFor, runDevicesList, runDevicesRevoke, runPair } from './devices'
@@ -24,8 +24,19 @@ function fakeClient(states: DevicesState[], overrides: Partial<Record<string, un
       calls.push('openPairing')
       return { expiresAt: 120_000, link: 'actovia://pair?h=10.0.0.2&p=63129&c=C&f=F&n=Mini' }
     },
+    openWebPairing: async () => {
+      calls.push('openWebPairing')
+      return { expiresAt: 120_000, code: '482731' } satisfies WebPairingWindow
+    },
+    webPairingState: async () => {
+      calls.push('webPairingState')
+      return { pairing: { expiresAt: 120_000, code: '482731' } }
+    },
     closePairing: async () => {
       calls.push('closePairing')
+    },
+    closeWebPairing: async () => {
+      calls.push('closeWebPairing')
     },
     revoke: async (id: string) => {
       calls.push(`revoke ${id}`)
@@ -56,10 +67,50 @@ describe('actovia pair', () => {
     )
     expect(outcome).toEqual({ status: 'paired', device: phone })
     expect(calls.slice(0, 3)).toEqual(['authorize 1234', 'devices', 'openPairing'])
-    expect(out.lines[0]).toBe(qrFor('actovia://pair?h=10.0.0.2&p=63129&c=C&f=F&n=Mini'))
+    const link = 'actovia://pair?h=10.0.0.2&p=63129&c=C&f=F&n=Mini'
+    expect(out.lines[0]).toBe(qrFor(link))
+    expect(out.lines).toContain('  Or open this pairing link on your phone:')
+    expect(out.lines).toContain(`  ${link}`)
     expect(out.lines.at(-1)).toBe('✓ Paired iPhone.')
     expect(out.lines.slice(1)).toContain('  Settings → Computer → Scan pairing code')
     expect(out.lines.slice(1)).toContain('  It works once and expires in 2 min.')
+  })
+
+  test('sanitizes control characters in the pairing link before printing it', async () => {
+    const link = 'actovia://pair?token=abc\u001b[2J'
+    const { client } = fakeClient(
+      [{ devices: [], pairing: { expiresAt: 0, link }, lanRunning: true }],
+      { openPairing: async () => ({ expiresAt: 0, link }) }
+    )
+    const out = quiet()
+    await runPair({}, { client, askPin: async () => '1', print: out.print, now: () => 0 })
+    expect(out.lines).toContain('  actovia://pair?token=abc?[2J')
+  })
+
+  test('shows a pairing code for a web browser and waits for it to pair', async () => {
+    const browser: PairedDevice = { ...phone, id: 'web1', name: 'Web browser' }
+    const none: DevicesState = { devices: [], pairing: null, lanRunning: true }
+    const { client, calls } = fakeClient([none, none, { ...none, devices: [browser] }])
+    const out = quiet()
+    let t = 0
+    const outcome = await runPair(
+      { web: true },
+      {
+        client,
+        askPin: async () => '1234',
+        print: out.print,
+        sleep: async ms => void (t += ms),
+        now: () => t
+      }
+    )
+
+    expect(outcome).toEqual({ status: 'paired', device: browser })
+    expect(calls.slice(0, 3)).toEqual(['authorize 1234', 'devices', 'openWebPairing'])
+    expect(calls).toContain('webPairingState')
+    expect(out.lines).toContain('  Enter this code in the Actovia web app:')
+    expect(out.lines).toContain('  482731')
+    expect(out.lines[0]).not.toBe(qrFor('482731'))
+    expect(out.lines.at(-1)).toBe('✓ Paired Web browser.')
   })
 
   test('a device paired before does not count; the window running out does', async () => {
@@ -82,6 +133,18 @@ describe('actovia pair', () => {
     let t = 0
     await runPair({}, { client, askPin: async () => '1', print: () => {}, sleep: async ms => void (t += ms), now: () => t })
     expect(calls.at(-1)).toBe('closePairing')
+  })
+
+  test('a web pairing window that runs out is closed on the computer too', async () => {
+    const { client, calls } = fakeClient([{ devices: [], pairing: null, lanRunning: true }], {
+      openWebPairing: async () => ({ expiresAt: 0, code: '482731' })
+    })
+    let t = 0
+    await runPair(
+      { web: true },
+      { client, askPin: async () => '1', print: () => {}, sleep: async ms => void (t += ms), now: () => t }
+    )
+    expect(calls.at(-1)).toBe('closeWebPairing')
   })
 
   test("a device's name cannot drive the terminal", async () => {

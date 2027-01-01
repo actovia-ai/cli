@@ -78,6 +78,7 @@ describe('DesktopClient', () => {
       [401, { error: { code: 'WRONG_PIN' } }, /Wrong PIN/],
       [429, { error: { code: 'PIN_LOCKED_OUT', retryAfterMs: 30_000 } }, /30 seconds/],
       [409, { error: { code: 'PIN_NOT_SET' } }, /Lock & Privacy/],
+      [409, { error: { code: 'WEB_ACCESS_DISABLED' } }, /Enable Web access/],
       [423, { error: { code: 'CLI_PIN_DISABLED' } }, /lock screen/],
       [404, { error: { code: 'NOT_FOUND' } }, /too old/],
       // An Actovia older than the pass route, while locked: its lock gate answers.
@@ -90,6 +91,32 @@ describe('DesktopClient', () => {
       expect(error.status).toBe(status)
       expect(error.message).toMatch(message)
     }
+  })
+
+  test('opens, checks and closes a browser pairing window with the presence pass', async () => {
+    const { impl, seen } = fakeFetch(s =>
+      s.url.endsWith('/cli-pass')
+        ? { status: 200, body: { token: 'PASS', expiresAt: 1 } }
+        : s.url.endsWith('/web-access/pairing') && s.method === 'POST'
+          ? { status: 200, body: { pairing: { code: '482731', expiresAt: 120_000 } } }
+          : s.url.endsWith('/web-access/pairing')
+            ? { status: 200, body: { ok: true } }
+            : { status: 200, body: { pairing: { code: '482731', expiresAt: 120_000 } } }
+    )
+    const client = new DesktopClient({ fetch: impl })
+    await client.authorize(async () => '1234')
+    expect(await client.openWebPairing()).toEqual({ code: '482731', expiresAt: 120_000 })
+    expect(await client.webPairingState()).toEqual({
+      pairing: { code: '482731', expiresAt: 120_000 }
+    })
+    await client.closeWebPairing()
+
+    expect(seen.slice(1).map(s => `${s.method} ${new URL(s.url).pathname}`)).toEqual([
+      'POST /api/v1/web-access/pairing',
+      'GET /api/v1/web-access',
+      'DELETE /api/v1/web-access/pairing'
+    ])
+    expect(seen.slice(1).every(s => s.headers[PRESENCE_HEADER] === 'PASS')).toBe(true)
   })
 
   test('nothing listening reads as Actovia not running', async () => {

@@ -6,7 +6,8 @@ import {
   DesktopClient,
   type DevicesState,
   type PairedDevice,
-  type PairingWindow
+  type PairingWindow,
+  type WebPairingWindow
 } from '../lib/desktop-client'
 import { askPinFromTerminal, PinCancelled } from '../lib/pin-prompt'
 import { withSpinner } from '../lib/spinner'
@@ -14,10 +15,11 @@ import { ago, uiFor } from '../lib/ui'
 import { reportError } from './report-error'
 
 /**
- * `actovia pair` and `actovia devices`: pairing a phone with the Actovia
- * running on this machine, from a shell — an SSH session to a homelab Mac
- * nobody looks at — instead of its Settings → Devices page. Each command asks
- * for the app-lock PIN once (it buys a short pass to the device routes).
+ * `actovia pair` and `actovia devices`: pairing a phone or web browser with
+ * the Actovia running on this machine, from a shell — an SSH session to a
+ * homelab Mac nobody looks at — instead of its Settings → Devices page. Each
+ * command asks for the app-lock PIN once (it buys a short pass to the device
+ * routes).
  */
 
 export interface DeviceDeps {
@@ -47,7 +49,7 @@ export function printable(text: string): string {
   return text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu, '?')
 }
 
-/** How often `actovia pair` asks whether the phone has paired. */
+/** How often `actovia pair` asks whether the device has paired. */
 export const PAIR_POLL_MS = 1500
 
 /** The QR code for a terminal: light modules as blocks, for a dark background unless `invert`. */
@@ -61,14 +63,17 @@ export type PairOutcome =
   | { status: 'failed' }
 
 export async function runPair(
-  opts: { invert?: boolean } = {},
+  opts: { invert?: boolean; web?: boolean } = {},
   deps: DeviceDeps = {}
 ): Promise<PairOutcome> {
   const { client, askPin, print, sleep, now, ui } = defaults(deps)
-  let window: PairingWindow | null = null
+  let window: PairingWindow | WebPairingWindow | null = null
   // Whatever ends the wait short of a pairing — Ctrl-C, an error, the code
   // running out — closes the window on the computer too: none is left open.
-  const close = () => (window ? client.closePairing().catch(() => {}) : Promise.resolve())
+  const close = () =>
+    window
+      ? (opts.web ? client.closeWebPairing() : client.closePairing()).catch(() => {})
+      : Promise.resolve()
   const onInterrupt = () => {
     void close().finally(() => process.exit(130))
   }
@@ -77,25 +82,38 @@ export async function runPair(
   try {
     await client.authorize(askPin)
     const before = new Set((await client.devices()).devices.map(d => d.id))
-    window = await client.openPairing()
     const st = ui.st
-    print(qrFor(window.link, opts.invert))
-    print(`  ${ui.title('Scan it with the Actovia app on your iPhone:')}`)
-    print('  Settings → Computer → Scan pairing code')
-    print(st.dim('  (Paired with another computer already? Pair another computer first.)'))
+    if (opts.web) {
+      window = await client.openWebPairing()
+      print(`  ${ui.title('Enter this code in the Actovia web app:')}`)
+      print(`  ${printable(window.code)}`)
+    } else {
+      window = await client.openPairing()
+      print(qrFor(window.link, opts.invert))
+      print(`  ${ui.title('Scan it with the Actovia app on your iPhone:')}`)
+      print('  Settings → Computer → Scan pairing code')
+      print('  Or open this pairing link on your phone:')
+      print(`  ${printable(window.link)}`)
+      print(st.dim('  (Paired with another computer already? Pair another computer first.)'))
+    }
     print('')
     print(`  It works once and expires ${ago(window.expiresAt, now())}.`)
     print('')
 
     const expiresAt = window.expiresAt
-    const device = await withSpinner('Waiting for the phone…', async () => {
+    const waitingFor = opts.web ? 'Waiting for the browser…' : 'Waiting for the phone…'
+    const device = await withSpinner(waitingFor, async () => {
       while (now() < expiresAt) {
         await sleep(PAIR_POLL_MS)
         const state: DevicesState = await client.devices()
         const found = state.devices.find(d => !before.has(d.id))
         if (found) return found
-        // Closed on the computer (the Devices page) or used up without a new device.
-        if (!state.pairing) break
+        // The phone and browser pairing windows have separate status routes.
+        if (opts.web) {
+          if (!(await client.webPairingState()).pairing) break
+        } else if (!state.pairing) {
+          break
+        }
       }
       return null
     })
@@ -180,15 +198,16 @@ export async function runDevicesRevoke(id: string, deps: DeviceDeps = {}): Promi
 export function registerDeviceCommands(program: Command): void {
   program
     .command('pair')
-    .description('Pair a phone with the Actovia running on this machine (shows a QR code; asks for the app-lock PIN)')
+    .description('Pair a phone or web browser with the Actovia running on this machine (asks for the app-lock PIN)')
     .option('--invert', 'draw the QR code for a light terminal background')
-    .action(async (opts: { invert?: boolean }) => {
+    .option('--web', 'pair a web browser with a one-time pairing code')
+    .action(async (opts: { invert?: boolean; web?: boolean }) => {
       await runPair(opts)
     })
 
   const devices = program
     .command('devices')
-    .description("List the phones paired with this machine's Actovia (asks for the app-lock PIN)")
+    .description("List the devices paired with this machine's Actovia (asks for the app-lock PIN)")
     .option('--json', 'machine-readable output')
     .action(async (opts: { json?: boolean }) => {
       await runDevicesList(opts)

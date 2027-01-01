@@ -32,6 +32,11 @@ export interface PairingWindow {
   link: string
 }
 
+export interface WebPairingWindow {
+  expiresAt: number
+  code: string
+}
+
 /** Revoked on the computer; the device has not come back to learn it yet. */
 export interface RevokedDevice {
   name: string | null
@@ -161,6 +166,8 @@ function messageFor(status: number, code: string, retryAfterMs: number, url: str
       return 'Too many wrong PINs: Actovia stopped accepting the PIN from the command line. Unlock Actovia with the PIN on its own lock screen (or restart it), then try again.'
     case 'PIN_NOT_SET':
       return 'Set an app-lock PIN in Actovia first (Settings → General → Lock & Privacy). The CLI uses it to prove it is you.'
+    case 'WEB_ACCESS_DISABLED':
+      return 'Enable Web access in Actovia (Settings → Devices → Web access), then try again.'
     case 'PRESENCE_REQUIRED':
       return 'Actovia refused the request: the pass has expired or this Actovia is too old for `actovia pair`.'
     case 'APP_LOCKED':
@@ -332,8 +339,26 @@ export class DesktopClient {
     return this.call<PairingWindow>('POST', '/api/v1/devices/pairing')
   }
 
+  /** Opens a one-use code window for pairing a web browser. */
+  async openWebPairing(): Promise<WebPairingWindow> {
+    const state = await this.call<{ pairing: WebPairingWindow }>(
+      'POST',
+      '/api/v1/web-access/pairing'
+    )
+    return state.pairing
+  }
+
+  /** Whether the browser pairing window is still open. */
+  webPairingState(): Promise<{ pairing: WebPairingWindow | null }> {
+    return this.call('GET', '/api/v1/web-access')
+  }
+
   async closePairing(): Promise<void> {
     await this.call('DELETE', '/api/v1/devices/pairing')
+  }
+
+  async closeWebPairing(): Promise<void> {
+    await this.call('DELETE', '/api/v1/web-access/pairing')
   }
 
   async revoke(id: string): Promise<void> {

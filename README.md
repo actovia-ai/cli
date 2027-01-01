@@ -34,8 +34,8 @@ actovia app update                 # install it (macOS: checked download, quit, 
                                    #   after the first, only the blocks that changed — see below)
 actovia app quit | restart         # quit or restart the desktop app
 actovia update [--check]           # update the CLI to the newest version (--check: only report)
-actovia pair [--invert]            # pair a phone with this machine's Actovia (QR code in the terminal)
-actovia devices [--json]           # list the paired phones
+actovia pair [--web] [--invert]    # pair a phone (QR code and link) or browser (--web: pairing code)
+actovia devices [--json]           # list the paired phones and browsers
 actovia devices revoke <id>        # unpair one
 actovia lock                       # lock the desktop app now
 actovia logs [-f] [-n 50] [--level warn] [--scope kernel] [--trace <id>] [-q words] [--date YYYY-MM-DD] [--json]
@@ -61,8 +61,10 @@ a ten-minute pass to the device and host routes; the reads (`logs`, `backup`,
 `tasks`, `quota`, `usage`) ask for it only while the app is locked, and a correct
 PIN unlocks it. `status` and `doctor` never ask. Most of this needs Actovia 2.2.0
 or later. Ten wrong PINs and Actovia stops
-accepting it here until it is typed on its own lock screen. `--invert` draws the
-QR code for a light terminal background.
+accepting it here until it is typed on its own lock screen. `pair --web` opens a
+one-use code for a browser; Web access must already be enabled and running in
+Actovia's Settings → Devices. `--invert` draws the phone QR code for a light
+terminal background.
 
 `app update` on macOS keeps the installed version's zip in
 `~/Library/Caches/actovia-cli/desktop/` (about 190 MB, one version at a time).
